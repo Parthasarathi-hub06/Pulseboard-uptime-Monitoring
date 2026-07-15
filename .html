@@ -1,0 +1,1185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pulseboard — Uptime monitoring that speaks plainly</title>
+<meta name="description" content="Pulseboard watches your services and tells you the moment something breaks, in language your whole team understands.">
+
+<!-- Fonts: Space Grotesk (display), Inter (body), JetBrains Mono (data) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<style>
+  /* ============================================
+     DESIGN TOKENS
+     ============================================ */
+  :root {
+    --bg: #0B1120;
+    --surface: #131B2E;
+    --surface-raised: #182238;
+    --border: #232E47;
+
+    --text: #E8ECF4;
+    --text-muted: #8A94AB;
+    --text-faint: #5B6478;
+
+    --accent: #5EEAD4;        /* mint — "operational" */
+    --accent-dim: #2C7A6F;
+    --alert: #FB7185;         /* coral — "incident" */
+    --alert-dim: #7A3A42;
+
+    --font-display: 'Space Grotesk', sans-serif;
+    --font-body: 'Inter', sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+
+    --radius: 10px;
+    --radius-sm: 6px;
+    --max-width: 1180px;
+    --transition: 220ms cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* ============================================
+     RESET & BASE
+     ============================================ */
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  body {
+    font-family: var(--font-body);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  img, svg { display: block; max-width: 100%; }
+
+  a { color: inherit; text-decoration: none; }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+  }
+
+  ul { list-style: none; }
+
+  button, input, textarea {
+    font-family: inherit;
+    font-size: inherit;
+    color: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+
+  .container {
+    max-width: var(--max-width);
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  /* Reusable pulsing status dot — the signature motif */
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+    position: relative;
+  }
+  .dot::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: 0.35;
+    animation: pulse-ring 2.2s ease-out infinite;
+  }
+  .dot.alert { background: var(--alert); }
+  .dot.alert::after { background: var(--alert); }
+
+  @keyframes pulse-ring {
+    0%   { transform: scale(0.6); opacity: 0.5; }
+    100% { transform: scale(2.4); opacity: 0; }
+  }
+
+  /* ============================================
+     BUTTONS
+     ============================================ */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px 22px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-body);
+    font-weight: 600;
+    font-size: 14.5px;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: transform var(--transition), background var(--transition), border-color var(--transition), box-shadow var(--transition);
+    white-space: nowrap;
+  }
+  .btn:active { transform: translateY(1px); }
+
+  .btn-primary {
+    background: var(--accent);
+    color: #06201C;
+  }
+  .btn-primary:hover {
+    box-shadow: 0 0 0 4px rgba(94, 234, 212, 0.15);
+    transform: translateY(-1px);
+  }
+
+  .btn-ghost {
+    background: transparent;
+    border-color: var(--border);
+    color: var(--text);
+  }
+  .btn-ghost:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* ============================================
+     NAVBAR
+     ============================================ */
+  .navbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 100;
+    background: rgba(11, 17, 32, 0.85);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .nav-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 68px;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 18px;
+    letter-spacing: -0.01em;
+  }
+
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 34px;
+  }
+
+  .nav-links a {
+    font-size: 14.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+    transition: color var(--transition);
+    position: relative;
+  }
+  .nav-links a:hover { color: var(--text); }
+  .nav-links a::after {
+    content: '';
+    position: absolute;
+    bottom: -20px; left: 0;
+    width: 0; height: 2px;
+    background: var(--accent);
+    transition: width var(--transition);
+  }
+  .nav-links a:hover::after { width: 100%; }
+
+  .nav-cta { display: flex; align-items: center; gap: 12px; }
+
+  .nav-toggle {
+    display: none;
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    width: 40px; height: 40px;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .nav-toggle span, .nav-toggle span::before, .nav-toggle span::after {
+    content: '';
+    display: block;
+    width: 18px;
+    height: 2px;
+    background: var(--text);
+    position: relative;
+    transition: transform var(--transition), opacity var(--transition);
+  }
+  .nav-toggle span::before { position: absolute; top: -6px; }
+  .nav-toggle span::after { position: absolute; top: 6px; }
+  .nav-toggle.open span { background: transparent; }
+  .nav-toggle.open span::before { transform: translateY(6px) rotate(45deg); background: var(--text); }
+  .nav-toggle.open span::after { transform: translateY(-6px) rotate(-45deg); background: var(--text); }
+
+  /* ============================================
+     HERO
+     ============================================ */
+  .hero {
+    padding: 160px 0 100px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .hero-grid {
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 56px;
+    align-items: center;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 14px 7px 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    border-radius: 999px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-muted);
+    margin-bottom: 24px;
+  }
+
+  .hero h1 {
+    font-size: clamp(34px, 5vw, 54px);
+    margin-bottom: 20px;
+  }
+  .hero h1 span { color: var(--accent); }
+
+  .hero p.lead {
+    font-size: 17px;
+    color: var(--text-muted);
+    max-width: 480px;
+    margin-bottom: 32px;
+  }
+
+  .hero-actions {
+    display: flex;
+    gap: 14px;
+    margin-bottom: 40px;
+    flex-wrap: wrap;
+  }
+
+  .hero-meta {
+    display: flex;
+    gap: 28px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--text-faint);
+    flex-wrap: wrap;
+  }
+  .hero-meta strong { color: var(--text-muted); font-weight: 500; }
+
+  /* Live pulse line panel — the signature element */
+  .pulse-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 22px 22px 0;
+    overflow: hidden;
+  }
+
+  .pulse-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 18px;
+  }
+
+  .pulse-panel-head .label {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .pulse-svg-wrap {
+    width: 100%;
+    overflow: hidden;
+    border-top: 1px solid var(--border);
+    background: var(--surface-raised);
+  }
+
+  .pulse-line {
+    stroke: var(--accent);
+    stroke-width: 1.6;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .pulse-track {
+    stroke-dasharray: 900;
+    stroke-dashoffset: 900;
+    animation: draw-pulse 3.4s linear infinite;
+  }
+
+  @keyframes draw-pulse {
+    0%   { stroke-dashoffset: 900; }
+    100% { stroke-dashoffset: 0; }
+  }
+
+  .pulse-services {
+    padding: 18px 0 20px;
+  }
+  .pulse-service-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 13.5px;
+  }
+  .pulse-service-row:last-child { border-bottom: none; }
+  .pulse-service-name { display: flex; align-items: center; gap: 10px; color: var(--text); }
+  .pulse-service-latency { font-family: var(--font-mono); color: var(--text-faint); font-size: 12.5px; }
+
+  /* ============================================
+     LOGO STRIP
+     ============================================ */
+  .logo-strip {
+    padding: 40px 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+  }
+  .logo-strip-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+  .logo-strip span.tag {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .logo-strip .marks {
+    display: flex;
+    gap: 40px;
+    flex-wrap: wrap;
+  }
+  .logo-strip .marks span {
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 16px;
+    color: var(--text-faint);
+    opacity: 0.7;
+    transition: opacity var(--transition);
+  }
+  .logo-strip .marks span:hover { opacity: 1; color: var(--text-muted); }
+
+  /* ============================================
+     SECTION HEADERS
+     ============================================ */
+  .section { padding: 100px 0; }
+  .section-head {
+    max-width: 560px;
+    margin-bottom: 56px;
+  }
+  .section-head h2 {
+    font-size: clamp(26px, 3.4vw, 36px);
+    margin-top: 14px;
+  }
+  .section-head p {
+    color: var(--text-muted);
+    margin-top: 14px;
+    font-size: 15.5px;
+  }
+
+  /* ============================================
+     FEATURE CARDS
+     ============================================ */
+  .features-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+
+  .feature-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 28px 24px;
+    transition: transform var(--transition), border-color var(--transition), background var(--transition);
+    position: relative;
+  }
+  .feature-card:hover {
+    transform: translateY(-4px);
+    border-color: var(--accent-dim);
+    background: var(--surface-raised);
+  }
+
+  .feature-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 9px;
+    background: rgba(94, 234, 212, 0.1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 20px;
+    color: var(--accent);
+  }
+  .feature-icon svg { width: 20px; height: 20px; }
+
+  .feature-card h3 {
+    font-size: 16.5px;
+    margin-bottom: 9px;
+    font-weight: 600;
+  }
+  .feature-card p {
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+
+  .feature-tag {
+    position: absolute;
+    top: 26px; right: 24px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+
+  /* ============================================
+     ABOUT SECTION
+     ============================================ */
+  .about-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 64px;
+    align-items: center;
+  }
+
+  .about-copy p {
+    color: var(--text-muted);
+    font-size: 15.5px;
+    margin-bottom: 18px;
+  }
+
+  .about-stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1px;
+    background: var(--border);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+
+  .stat-cell {
+    background: var(--surface);
+    padding: 26px 22px;
+    transition: background var(--transition);
+  }
+  .stat-cell:hover { background: var(--surface-raised); }
+
+  .stat-cell .num {
+    font-family: var(--font-display);
+    font-size: 30px;
+    font-weight: 700;
+    color: var(--accent);
+    display: block;
+    margin-bottom: 6px;
+  }
+  .stat-cell .desc {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+
+  /* ============================================
+     CONTACT — styled as an incident report
+     ============================================ */
+  .contact-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: 0.85fr 1.15fr;
+  }
+
+  .contact-side {
+    padding: 40px 36px;
+    background: var(--surface-raised);
+    border-right: 1px solid var(--border);
+  }
+  .contact-side h3 { font-size: 20px; margin-bottom: 12px; }
+  .contact-side p { color: var(--text-muted); font-size: 14.5px; margin-bottom: 28px; }
+
+  .contact-detail {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 18px;
+    font-size: 13.5px;
+  }
+  .contact-detail .icon { color: var(--accent); flex-shrink: 0; margin-top: 2px; }
+  .contact-detail .label-sm { color: var(--text-faint); font-family: var(--font-mono); font-size: 11.5px; display: block; margin-bottom: 2px; }
+
+  .contact-form { padding: 40px 36px; }
+
+  .form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+
+  .field { display: flex; flex-direction: column; gap: 7px; margin-bottom: 16px; }
+  .field label {
+    font-size: 12.5px;
+    font-family: var(--font-mono);
+    color: var(--text-muted);
+  }
+  .field input, .field select, .field textarea {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 11px 13px;
+    font-size: 14px;
+    transition: border-color var(--transition), box-shadow var(--transition);
+  }
+  .field input:focus, .field select:focus, .field textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.12);
+    outline: none;
+  }
+  .field textarea { resize: vertical; min-height: 100px; }
+
+  .form-status {
+    margin-top: 14px;
+    font-size: 13.5px;
+    font-family: var(--font-mono);
+    display: none;
+    align-items: center;
+    gap: 8px;
+  }
+  .form-status.visible { display: flex; }
+  .form-status.success { color: var(--accent); }
+
+  /* ============================================
+     FOOTER
+     ============================================ */
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 56px 0 28px;
+  }
+
+  .footer-grid {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr 1fr 1fr;
+    gap: 40px;
+    margin-bottom: 48px;
+  }
+
+  .footer-brand .logo { margin-bottom: 14px; }
+  .footer-brand p {
+    color: var(--text-muted);
+    font-size: 13.5px;
+    max-width: 260px;
+    margin-bottom: 18px;
+  }
+
+  .footer-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .footer-col h4 {
+    font-size: 13px;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-family: var(--font-mono);
+    font-weight: 500;
+    margin-bottom: 16px;
+  }
+  .footer-col ul li { margin-bottom: 11px; }
+  .footer-col ul li a {
+    font-size: 14px;
+    color: var(--text-muted);
+    transition: color var(--transition);
+  }
+  .footer-col ul li a:hover { color: var(--accent); }
+
+  .footer-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 28px;
+    border-top: 1px solid var(--border);
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .footer-bottom p { font-size: 13px; color: var(--text-faint); }
+  .footer-socials { display: flex; gap: 16px; }
+  .footer-socials a {
+    color: var(--text-faint);
+    transition: color var(--transition);
+  }
+  .footer-socials a:hover { color: var(--accent); }
+
+  /* ============================================
+     RESPONSIVE
+     ============================================ */
+  @media (max-width: 900px) {
+    .hero-grid { grid-template-columns: 1fr; }
+    .features-grid { grid-template-columns: 1fr 1fr; }
+    .about-grid { grid-template-columns: 1fr; gap: 36px; }
+    .contact-panel { grid-template-columns: 1fr; }
+    .contact-side { border-right: none; border-bottom: 1px solid var(--border); }
+    .footer-grid { grid-template-columns: 1fr 1fr; }
+  }
+
+  @media (max-width: 720px) {
+    .nav-links { 
+      position: absolute;
+      top: 68px; left: 0; right: 0;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+      max-height: 0;
+      overflow: hidden;
+      transition: max-height var(--transition);
+    }
+    .nav-links.open { max-height: 320px; }
+    .nav-links a {
+      width: 100%;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-links a::after { display: none; }
+    .nav-toggle { display: flex; }
+    .nav-cta .btn-ghost { display: none; }
+
+    .features-grid { grid-template-columns: 1fr; }
+    .about-stats { grid-template-columns: 1fr; }
+    .form-row { grid-template-columns: 1fr; gap: 0; }
+    .footer-grid { grid-template-columns: 1fr 1fr; gap: 32px; }
+    .hero { padding: 130px 0 70px; }
+    .logo-strip-inner { justify-content: flex-start; }
+  }
+
+  @media (max-width: 480px) {
+    .footer-grid { grid-template-columns: 1fr; }
+    .footer-bottom { flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ============================================
+     NAVBAR
+     ============================================ -->
+<nav class="navbar">
+  <div class="container nav-inner">
+    <a href="#top" class="logo">
+      <span class="dot" aria-hidden="true"></span>
+      Pulseboard
+    </a>
+
+    <ul class="nav-links" id="navLinks">
+      <li><a href="#features">Features</a></li>
+      <li><a href="#about">About</a></li>
+      <li><a href="#contact">Contact</a></li>
+    </ul>
+
+    <div class="nav-cta">
+      <a href="#contact" class="btn btn-ghost">Log in</a>
+      <a href="#contact" class="btn btn-primary">Start monitoring</a>
+      <button class="nav-toggle" id="navToggle" aria-label="Toggle navigation menu" aria-expanded="false">
+        <span></span>
+      </button>
+    </div>
+  </div>
+</nav>
+
+<!-- ============================================
+     HERO
+     ============================================ -->
+<header class="hero" id="top">
+  <div class="container hero-grid">
+    <div class="hero-copy">
+      <span class="status-pill">
+        <span class="dot" aria-hidden="true"></span>
+        All systems operational
+      </span>
+      <h1>Know the moment<br>something <span>breaks.</span></h1>
+      <p class="lead">Pulseboard checks your services every 30 seconds and tells your team what's wrong, where, and what to do about it — before your customers notice.</p>
+      <div class="hero-actions">
+        <a href="#contact" class="btn btn-primary">Start monitoring — it's free</a>
+        <a href="#features" class="btn btn-ghost">See how it works</a>
+      </div>
+      <div class="hero-meta">
+        <span><strong>2,400+</strong> teams</span>
+        <span><strong>30s</strong> check interval</span>
+        <span><strong>99.98%</strong> avg. uptime tracked</span>
+      </div>
+    </div>
+
+    <!-- Signature element: live pulse line + service status list -->
+    <div class="pulse-panel">
+      <div class="pulse-panel-head">
+        <span class="label">LIVE // response time, last 60s</span>
+        <span class="label" id="clockLabel">--:--:--</span>
+      </div>
+      <div class="pulse-svg-wrap">
+        <svg viewBox="0 0 460 100" preserveAspectRatio="none" width="100%" height="100" role="img" aria-label="Animated service response time graph">
+          <polyline class="pulse-line pulse-track" points="0,50 30,50 45,50 55,20 65,80 75,50 140,50 155,50 165,25 175,70 185,50 260,50 275,50 285,15 295,85 305,50 380,50 395,50 405,30 415,65 425,50 460,50"/>
+        </svg>
+      </div>
+      <div class="pulse-services">
+        <div class="pulse-service-row">
+          <span class="pulse-service-name"><span class="dot" aria-hidden="true"></span>api.checkout</span>
+          <span class="pulse-service-latency">118ms</span>
+        </div>
+        <div class="pulse-service-row">
+          <span class="pulse-service-name"><span class="dot" aria-hidden="true"></span>edge-cdn.eu-west</span>
+          <span class="pulse-service-latency">44ms</span>
+        </div>
+        <div class="pulse-service-row">
+          <span class="pulse-service-name"><span class="dot alert" aria-hidden="true"></span>auth.sessions</span>
+          <span class="pulse-service-latency">degraded</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<!-- ============================================
+     LOGO STRIP
+     ============================================ -->
+<div class="logo-strip">
+  <div class="container logo-strip-inner">
+    <span class="tag">Trusted by engineering teams at</span>
+    <div class="marks">
+      <span>Northwind</span>
+      <span>Vector&nbsp;Labs</span>
+      <span>Cordial</span>
+      <span>Haldis</span>
+      <span>Formwork</span>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================
+     FEATURES
+     ============================================ -->
+<section class="section" id="features">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow"><span class="dot" aria-hidden="true"></span>What it does</span>
+      <h2>Monitoring that tells a story, not just a status code.</h2>
+      <p>Every check, alert, and incident is written in language your whole team can act on — not just the on-call engineer.</p>
+    </div>
+
+    <div class="features-grid">
+      <!-- Card 1 -->
+      <article class="feature-card">
+        <span class="feature-tag">01</span>
+        <div class="feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l2-7 4 14 2-7h6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h3>30-second checks</h3>
+        <p>HTTP, ping, and port checks run from six global regions so you see outages the way your customers do.</p>
+      </article>
+
+      <!-- Card 2 -->
+      <article class="feature-card">
+        <span class="feature-tag">02</span>
+        <div class="feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h3>Alerts that reach you</h3>
+        <p>Slack, SMS, phone call, or webhook — escalation paths that skip the noise and reach a human fast.</p>
+      </article>
+
+      <!-- Card 3 -->
+      <article class="feature-card">
+        <span class="feature-tag">03</span>
+        <div class="feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="10" width="4" height="10" rx="1"/><rect x="10" y="5" width="4" height="15" rx="1"/><rect x="17" y="13" width="4" height="7" rx="1"/></svg>
+        </div>
+        <h3>Public status pages</h3>
+        <p>A branded status page your customers can check themselves, updated automatically as incidents unfold.</p>
+      </article>
+
+      <!-- Card 4 -->
+      <article class="feature-card">
+        <span class="feature-tag">04</span>
+        <div class="feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h3>Incident timelines</h3>
+        <p>Every outage gets an automatic timeline — detected, acknowledged, resolved — ready for your post-mortem.</p>
+      </article>
+
+      <!-- Card 5 -->
+      <article class="feature-card">
+        <span class="feature-tag">05</span>
+        <div class="feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V5m0 14h16M4 19l5-6 4 3 6-8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h3>SLA reporting</h3>
+        <p>Uptime and latency history exported on a schedule, so contract reviews stop eating your Fridays.</p>
+      </article>
+
+      <!-- Card 6 -->
+      <article class="feature-card">
+        <span class="feature-tag">06</span>
+        <div class="feature-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5" stroke-linecap="round"/></svg>
+        </div>
+        <h3>On-call scheduling</h3>
+        <p>Rotations, overrides, and handoffs built in, so the right person is paged without a spreadsheet.</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================
+     ABOUT
+     ============================================ -->
+<section class="section" id="about" style="background: var(--surface); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);">
+  <div class="container about-grid">
+    <div class="about-copy">
+      <span class="eyebrow"><span class="dot" aria-hidden="true"></span>Why we built this</span>
+      <h2 style="margin-top: 14px; margin-bottom: 20px; font-size: clamp(24px, 3vw, 32px);">Built by a team that got paged too many times at 3am.</h2>
+      <p>Pulseboard started as an internal tool at a payments company, after one too many outages were discovered by customers before the engineering team. We rebuilt it from scratch to be the monitoring tool we wished we'd had.</p>
+      <p>Today it watches infrastructure for teams of every size — from solo developers keeping an eye on a side project to platform teams responsible for millions of requests a day.</p>
+      <a href="#contact" class="btn btn-primary" style="margin-top: 8px;">Talk to the team</a>
+    </div>
+
+    <div class="about-stats">
+      <div class="stat-cell">
+        <span class="num">2,400+</span>
+        <span class="desc">teams monitoring with Pulseboard</span>
+      </div>
+      <div class="stat-cell">
+        <span class="num">6</span>
+        <span class="desc">check regions worldwide</span>
+      </div>
+      <div class="stat-cell">
+        <span class="num">99.98%</span>
+        <span class="desc">average tracked uptime</span>
+      </div>
+      <div class="stat-cell">
+        <span class="num">18s</span>
+        <span class="desc">median alert delivery time</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================
+     CONTACT
+     ============================================ -->
+<section class="section" id="contact">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow"><span class="dot" aria-hidden="true"></span>Get in touch</span>
+      <h2>Open a ticket with the team.</h2>
+      <p>Questions about pricing, a migration from another tool, or just want a demo? We reply within one business day.</p>
+    </div>
+
+    <div class="contact-panel">
+      <div class="contact-side">
+        <h3>Contact details</h3>
+        <p>Prefer to reach us directly? Here's where to find us.</p>
+
+        <div class="contact-detail">
+          <span class="icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><span class="label-sm">EMAIL</span>hello@pulseboard.example</span>
+        </div>
+
+        <div class="contact-detail">
+          <span class="icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.7a2 2 0 0 1-.5 2.1L8 9.7a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.9.3 1.8.5 2.7.6a2 2 0 0 1 1.7 2Z" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><span class="label-sm">PHONE</span>+1 (555) 019-2044</span>
+        </div>
+
+        <div class="contact-detail">
+          <span class="icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11Z" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="10" r="2.5"/></svg>
+          </span>
+          <span><span class="label-sm">OFFICE</span>142 Harbor St, Suite 4, Portland</span>
+        </div>
+
+        <div class="contact-detail">
+          <span class="icon" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span><span class="label-sm">RESPONSE TIME</span>Under 1 business day</span>
+        </div>
+      </div>
+
+      <form class="contact-form" id="contactForm" novalidate>
+        <div class="form-row">
+          <div class="field">
+            <label for="firstName">First name</label>
+            <input type="text" id="firstName" name="firstName" required autocomplete="given-name">
+          </div>
+          <div class="field">
+            <label for="lastName">Last name</label>
+            <input type="text" id="lastName" name="lastName" required autocomplete="family-name">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="email">Work email</label>
+          <input type="email" id="email" name="email" required autocomplete="email">
+        </div>
+
+        <div class="field">
+          <label for="topic">What's this about?</label>
+          <select id="topic" name="topic">
+            <option>General question</option>
+            <option>Pricing &amp; plans</option>
+            <option>Migrating from another tool</option>
+            <option>Request a demo</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="message">Message</label>
+          <textarea id="message" name="message" required placeholder="Tell us a bit about what you're looking for..."></textarea>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width: 100%;">Send message</button>
+
+        <div class="form-status" id="formStatus">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="formStatusText">Message received — we'll be in touch shortly.</span>
+        </div>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================
+     FOOTER
+     ============================================ -->
+<footer>
+  <div class="container">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <a href="#top" class="logo">
+          <span class="dot" aria-hidden="true"></span>
+          Pulseboard
+        </a>
+        <p>Uptime and incident monitoring for teams who'd rather hear it from us than from a customer.</p>
+        <span class="footer-status">
+          <span class="dot" aria-hidden="true"></span>
+          status.pulseboard.example — operational
+        </span>
+      </div>
+
+      <div class="footer-col">
+        <h4>Product</h4>
+        <ul>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#contact">Pricing</a></li>
+          <li><a href="#">Status page</a></li>
+          <li><a href="#">Changelog</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h4>Company</h4>
+        <ul>
+          <li><a href="#about">About</a></li>
+          <li><a href="#">Careers</a></li>
+          <li><a href="#contact">Contact</a></li>
+          <li><a href="#">Blog</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h4>Legal</h4>
+        <ul>
+          <li><a href="#">Privacy policy</a></li>
+          <li><a href="#">Terms of service</a></li>
+          <li><a href="#">Security</a></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <p>© 2026 Pulseboard. All rights reserved.</p>
+      <div class="footer-socials">
+        <a href="#" aria-label="Pulseboard on X">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M18.9 2H22l-7.6 8.7L23.3 22h-6.9l-5.4-7-6.2 7H1.7l8.1-9.3L1 2h7l4.9 6.4L18.9 2Zm-1.2 18h1.9L7.4 4H5.4l12.3 16Z"/></svg>
+        </a>
+        <a href="#" aria-label="Pulseboard on GitHub">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.3-3.4-1.3-.5-1.1-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.7.3-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-4.9 0-1.1.4-2 1-2.7-.1-.3-.5-1.3.1-2.7 0 0 .8-.3 2.7 1a9.3 9.3 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .6 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.8-2.4 4.6-4.6 4.9.3.3.6.9.6 1.8v2.6c0 .3.2.6.7.5A10 10 0 0 0 12 2Z"/></svg>
+        </a>
+        <a href="#" aria-label="Pulseboard on LinkedIn">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6.9 8.6H3.4V21h3.5V8.6ZM5.2 3a2 2 0 1 0 0 4.1 2 2 0 0 0 0-4ZM21 21h-3.5v-6.4c0-1.5 0-3.5-2.1-3.5s-2.5 1.7-2.5 3.4V21H9.4V8.6h3.4v1.7h.1c.5-.9 1.7-1.9 3.4-1.9 3.7 0 4.7 2.4 4.7 5.6V21Z"/></svg>
+        </a>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script>
+  /* ============================================
+     NAVIGATION — mobile menu toggle
+     ============================================ */
+  const navToggle = document.getElementById('navToggle');
+  const navLinks = document.getElementById('navLinks');
+
+  navToggle.addEventListener('click', () => {
+    const isOpen = navLinks.classList.toggle('open');
+    navToggle.classList.toggle('open', isOpen);
+    navToggle.setAttribute('aria-expanded', String(isOpen));
+  });
+
+  // Close the mobile menu after tapping a link
+  navLinks.querySelectorAll('a').forEach(link => {
+    link.addEventListener('click', () => {
+      navLinks.classList.remove('open');
+      navToggle.classList.remove('open');
+      navToggle.setAttribute('aria-expanded', 'false');
+    });
+  });
+
+  /* ============================================
+     HERO PANEL — live clock label
+     Purely cosmetic: reinforces the "live monitoring" feel
+     ============================================ */
+  const clockLabel = document.getElementById('clockLabel');
+  function updateClock() {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+    const ss = String(now.getSeconds()).padStart(2, '0');
+    clockLabel.textContent = `${hh}:${mm}:${ss}`;
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+
+  /* ============================================
+     CONTACT FORM — client-side validation + fake submit
+     No backend here: swap the setTimeout block for a real
+     fetch() call to your API endpoint.
+     ============================================ */
+  const contactForm = document.getElementById('contactForm');
+  const formStatus = document.getElementById('formStatus');
+  const formStatusText = document.getElementById('formStatusText');
+
+  contactForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    if (!contactForm.checkValidity()) {
+      contactForm.reportValidity();
+      return;
+    }
+
+    const submitBtn = contactForm.querySelector('button[type="submit"]');
+    submitBtn.textContent = 'Sending...';
+    submitBtn.disabled = true;
+
+    // Simulated network request — replace with a real fetch() in production
+    setTimeout(() => {
+      formStatus.classList.add('visible', 'success');
+      formStatusText.textContent = 'Message received — we\'ll be in touch shortly.';
+      submitBtn.textContent = 'Send message';
+      submitBtn.disabled = false;
+      contactForm.reset();
+    }, 900);
+  });
+
+  /* ============================================
+     SCROLL REVEAL — fade + rise feature cards and
+     stat cells into view as the user scrolls
+     ============================================ */
+  const revealTargets = document.querySelectorAll('.feature-card, .stat-cell');
+
+  if ('IntersectionObserver' in window) {
+    revealTargets.forEach(el => {
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(16px)';
+      el.style.transition = 'opacity 500ms ease, transform 500ms ease';
+    });
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.style.opacity = '1';
+          entry.target.style.transform = 'translateY(0)';
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.15 });
+
+    revealTargets.forEach(el => observer.observe(el));
+  }
+
+  /* ============================================
+     NAVBAR — subtle shadow once the page scrolls
+     ============================================ */
+  const navbar = document.querySelector('.navbar');
+  window.addEventListener('scroll', () => {
+    if (window.scrollY > 8) {
+      navbar.style.boxShadow = '0 8px 24px rgba(0,0,0,0.25)';
+    } else {
+      navbar.style.boxShadow = 'none';
+    }
+  });
+</script>
+
+</body>
+</html>
